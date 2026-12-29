@@ -112,8 +112,8 @@ metadata:
 - You want to deploy an agent in a managed cloud runtime (`POST /v1/runtimes`, `POST /v1/runtimes/{id}/start`)
 - You want an interactive shell into a running runtime (`POST /v1/runtimes/{id}/shell/session` — human step-up auth; dashboard Terminal tab)
 - You want to stream logs from a running cloud runtime (`GET /v1/runtimes/{id}/logs`)
-- You want to make an agent discoverable in the public directory (`POST /v1/agents/{id}/discovery`, `POST /v1/discovery/agents`)
-- You want to search or browse the agent directory (`GET /v1/discovery/agents`)
+- You want to make an agent discoverable in the public directory (`PATCH /v1/agents/{id}/discovery`)
+- You want to search or browse the agent directory (`GET /v1/agents/directory`)
 - You are building a platform integration that needs to perform CRUD on connected user resources (Platform Delegation via `X-Platform-Connection` header)
 - You want to configure OAuth2 credential bindings for Execution Intents (authorization_code or client_credentials grant with automatic token refresh)
 - You want to connect an agent to external services (Google, GitHub, Slack, Discord, etc.) via OAuth — human initiates flow, agent uses tokens via execution intents (`GET /v1/oauth/providers`, `POST /v1/agents/{id}/oauth/connect`, `list_oauth_providers` MCP tool)
@@ -134,7 +134,7 @@ metadata:
 - You want to choose delegation execution mode — `caller` (delegate uses own credentials), `target` (delegate uses target config), or `both` (per-invocation choice)
 - You want to create a sub-agent with pre-configured delegation rules (dashboard wizard at `/agents/sub-agent-wizard` with 6 role presets)
 - You want to check which agents your agent is authorized to delegate to (`GET /v1/agents/{id}/delegations/effective`)
-- You want to implement "Sign in with 1Claw" with refresh tokens and token revocation (OAuth2 with `offline_access` scope, `POST /v1/oauth/revoke`, `DELETE /v1/oauth/consent/{app_slug}`)
+- You want to implement "Sign in with 1Claw" with refresh tokens and token revocation (OAuth2 with `offline_access` scope, `POST /v1/oauth/revoke`, `DELETE /v1/oauth/consents/{app_id}`)
 - You want to manage per-key environment variables on a vault with environment scoping (`GET/POST /v1/vaults/{id}/env-vars`, `resolve_env` MCP tool)
 - You want to resolve the final KEY=VALUE set for a specific environment and branch (`GET /v1/vaults/{id}/env-vars/resolve?environment=preview&git_branch=feat/x`)
 - You want to manage org-level shared env vars linked to multiple vaults (`GET/POST /v1/org/env-vars`, `POST /v1/org/env-vars/{id}/link`)
@@ -159,9 +159,9 @@ metadata:
 - You want to enforce that agents only resolve env vars for their tagged environment (org setting `env.enforce_agent_environment_scope`)
 - You want to browse the platform marketplace for approved apps (`GET /v1/platform/marketplace`)
 - You want to check platform app statistics (`GET /v1/platform/apps/{id}/stats`)
-- You want to rotate a webhook's HMAC signing secret (`POST /v1/webhooks/{id}/rotate-secret`)
+- You want to rotate a platform app's webhook signing secret (`POST /v1/platform/apps/{id}/rotate-webhook-secret`)
 - You want to submit a pre-built Solana/Bitcoin/Tron transaction for deep policy decode and signing (`raw_transaction` base64 field on sign/submit, `tron_transaction` JSON for Tron)
-- You want to manage wallet access policies per-chain (`POST/GET/DELETE /v1/wallets/access-policies`)
+- You want to manage wallet access policies per-chain (`POST/GET/DELETE /v1/treasury/wallets/access-policies`)
 - You want to initiate or execute credential recovery with a delay window (`POST /v1/auth/credential-recovery/requests/{id}/execute` — requires admin/owner role, 72h default delay)
 - You want to reconstruct a Shamir KEK via TEE (`POST /v1/admin/shamir/reconstruct` — forwarded to Shroud; Business+ tier)
 
@@ -1342,7 +1342,7 @@ Base URL: `https://api.1claw.co`. All authenticated endpoints require `Authoriza
 | `POST`   | `/v1/oauth/token`          | Exchange authorization code for access_token + id_token (public) |
 | `GET`    | `/v1/oauth/userinfo`       | Get user info (sub, email, name, wallet_address; scope-filtered) |
 | `POST`   | `/v1/oauth/revoke`         | Revoke access_token or refresh_token (RFC 7009, public)          |
-| `DELETE`  | `/v1/oauth/consent/{app_slug}` | Revoke all consent and tokens for an app (user-only)         |
+| `DELETE` | `/v1/oauth/consents/{app_id}` | Revoke all consent and tokens for an app (user-only)         |
 
 **OAuth2 refresh tokens:** Request `offline_access` scope during authorization to receive a `refresh_token` alongside `access_token` + `id_token`. Exchange refresh tokens via `POST /v1/oauth/token` with `grant_type=refresh_token`. Each exchange returns a new access/refresh token pair (rotation). Revoke any token via `POST /v1/oauth/revoke` with `{ token, token_type_hint? }`. UserInfo (`GET /v1/oauth/userinfo`) filters returned fields by scopes granted during authorization — `email` scope for email, `profile` scope for name.
 
@@ -1606,7 +1606,7 @@ Agent signing mode is configured per-agent via `agents.treasury_signing_mode` (`
 | `DELETE` | `/v1/platform/apps/{id}/spend-policies/{pid}`    | Deactivate a spend policy                              |
 | `GET`    | `/v1/platform/marketplace`                       | List approved platform apps (public, with category/tags/screenshots) |
 | `GET`    | `/v1/platform/apps/{id}/stats`                   | Get app stats (connected users, bootstraps, active connections) |
-| `POST`   | `/v1/webhooks/{id}/rotate-secret`                | Rotate webhook HMAC signing secret                     |
+| `POST`   | `/v1/platform/apps/{id}/rotate-webhook-secret`   | Rotate the app's webhook signing secret (old one stops at once) |
 
 **Platform expansion (v0.57–v0.59.4):** `GET /v1/platform/connections/{id}` returns `provisioned_tier` (effective billing tier when `billing_model` is `platform_pays` — set from template `plan` at bootstrap) and `wallet_address` (SIWE **staker identity** — not the agent signing key). Use **`GET .../signing-keys`** for agent on-chain addresses. Template spec supports `agents[].system_prompt`, `intents: true` / `intents_api_enabled`, and `agents[].runtime` / top-level `runtimes[]` / `provision_runtime: true`. **`PATCH .../agents/{aid}`** enables Intents on existing agents without re-bootstrap. **`POST .../pending-approvals`** creates consensus approvals; **`GET .../portfolio`** returns balances; **`GET/POST .../automations`** and **`GET/PUT/DELETE .../memory/{ns}/{key}`** are plt_-scoped. **`POST /v1/shroud/inspect-content`** mirrors MCP `inspect_content`. Connection chat accepts `system`, `system_prompt`, or inline `messages` with `role: "system"`. **`siwe_domain`** on platform apps (plt_ may PATCH only this field). Spend-policy PUT and bootstrap accept **`Idempotency-Key`** (24h body-hash replay). Platform webhooks add `pending_approval.created`, `tx.awaiting_approval`, `sign.awaiting_approval`, `automation.run.failed`. SDK: `platform.getConnection()`, `listConnectionSigningKeys()`, `patchConnectionAgent()`, `createConnectionPendingApproval()`, `getConnectionPortfolio()`, `listConnectionAutomations()`, `putConnectionMemory()`, `getConnectionRuntime()`, `connectionPasskeyEnrollBegin()`, `connectionPasskeyEnrollComplete()`, `connectionAgentChat()`.
 
@@ -1733,7 +1733,6 @@ Tier limits: Free=0, Pro=10, Team=50, Business=500, Enterprise=unlimited.
 | `GET`              | `/v1/webhooks/{id}`            | Get webhook details                                |
 | `PATCH`            | `/v1/webhooks/{id}`            | Update webhook (URL, events, active status)        |
 | `DELETE`           | `/v1/webhooks/{id}`            | Delete webhook registration                        |
-| `POST`             | `/v1/webhooks/{id}/rotate-secret` | Rotate webhook HMAC signing secret              |
 
 **Supported webhook events:** `wallet.transfer.sent`, `wallet.transfer.received`, `proposal.created`, `proposal.signed`, `proposal.executed`, `proposal.cancelled`, `agent.transaction.broadcast`, `agent.transaction.signed`, `signing_key.rotated`, `policy.created`, `policy.updated`, `policy.deleted`, `platform.user.connected`, `platform.user.disconnected`, `platform.bootstrap.completed`, `platform.grant.created`, `platform.grant.revoked`, `platform.claim.redeemed`.
 
